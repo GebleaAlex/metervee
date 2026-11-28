@@ -149,11 +149,15 @@ A register that wraps needs a `max_rate`. Without one, nothing says how many tim
 round.
 
 **Readings that cannot be right.** A value the register cannot show is rejected. So is a
-single reading that contradicts both of its neighbours while they agree with each other.
-When two readings side by side contradict each other and nothing says which is wrong,
-both are left out if the readings around them fit together; the total survives, only the
-timing between them is lost. In anything less clear the readings stay in, and the steps
-that rest on them are marked `suspect`. Every rejected reading is listed.
+reading that contradicts both of its neighbours while they agree with each other. When two
+readings side by side contradict each other, the readings around them decide: if the rest
+fits without one of the two, that one is rejected; if it fits without either, both are
+left out and the total survives, only its timing is lost; if it fits without neither, the
+register really broke there and nothing is touched. In anything less clear (at the edge
+of the data, or where a reset would explain it too) the readings stay in, and the steps
+that rest on them are marked `suspect`. Every rejected reading is listed. A mechanical
+register cannot lose its count: say so with `resets=False`, and a drop is only ever read
+as a wrong reading.
 
 **Bounds.** Splitting 12 kWh evenly over four quarter-hours is an assumption. What is
 certain is that each quarter-hour got between 0 and 12. `metervee` reports both: the
@@ -292,7 +296,8 @@ Besides ordinary tests, these are checked on generated data with
   worsens a quality;
 * a wrapping register is undone exactly when it is read often enough, and otherwise the
   truth is still inside the bounds;
-* isolated bad readings are found exactly, and correct readings are never rejected;
+* a wild value on its own is found exactly, and with correct readings none is rejected,
+  including when the device resets;
 * the profile moves energy inside a gap but never creates or loses any;
 * a virtual meter is exactly the combination of its terms;
 * the compiled core gives exactly what the Python reference gives;

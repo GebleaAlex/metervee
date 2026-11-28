@@ -13,7 +13,7 @@ from .allocate import allocate
 from .estimate import Profile
 from .grid import Grid
 from .model import Cause, Interval, Meter, Quality, Reading, Step, VirtualMeter
-from .reconstruct import reconstruct
+from .reconstruct import cannot_be_shown, reconstruct, snap, split_outliers
 from .resolve import Strength, resolve, source_ranks, strength
 from .tabular import intervals_to_columns
 
@@ -136,7 +136,11 @@ class Engine:
 
     def rejected(self, meter: str, *, as_of: datetime | None = None) -> tuple[Reading, ...]:
         """The readings that were left out as outliers."""
-        return tuple(reading for step in self.steps(meter, as_of=as_of) for reading in step.rejected)
+        steps = self.steps(meter, as_of=as_of)
+        if steps or self._meters[meter].kind == "interval":
+            return tuple(reading for step in steps for reading in step.rejected)
+        # With fewer than two readings kept there is no step to carry the rejected ones.
+        return split_outliers(self._meters[meter], self.readings(meter, as_of=as_of))[1]
 
     def intervals(
         self,
@@ -251,9 +255,33 @@ class Engine:
         config = self._meters[meter]
         # An interval reading after the window can still cover part of it.
         reach = config.period + config.tolerance if config.period is not None else timedelta(0)
-        first = max(0, bisect_right(times, start) - 1 - _CONTEXT)
-        last = min(len(times), bisect_left(times, end + reach) + 1 + _CONTEXT)
-        return [winners[moment] for moment in times[first:last]]
+        first = bisect_right(times, start) - 1
+        last = bisect_left(times, end + reach) + 1
+        # Context is counted in readings that take part in the decisions. One the register
+        # cannot show is thrown out before any of them, and interval readings that land on
+        # the same period count as the one that stands.
+        needed = _CONTEXT
+        while first > 0 and needed > 0:
+            first -= 1
+            needed -= self._counts_as_context(config, winners, times, first)
+        while first > 0 and not self._counts_as_context(config, winners, times, first):
+            first -= 1
+        needed = _CONTEXT
+        while last < len(times) and needed > 0:
+            needed -= self._counts_as_context(config, winners, times, last)
+            last += 1
+        return [winners[moment] for moment in times[max(first, 0) : last]]
+
+    @staticmethod
+    def _counts_as_context(
+        config: Meter, winners: dict[datetime, Reading], times: Sequence[datetime], index: int
+    ) -> bool:
+        reading = winners[times[index]]
+        if config.kind == "interval":
+            assert config.period is not None
+            ends_at = snap(times[index], config.period, config.tolerance)
+            return index == 0 or snap(times[index - 1], config.period, config.tolerance) != ends_at
+        return not cannot_be_shown(config, reading)
 
     def _compiled(self, readings: Sequence[Reading]) -> bool:
         if self._core == "auto":
@@ -328,6 +356,11 @@ class Engine:
             units = {self._meters[real].unit for real in parts} - {""}
             if len(units) > 1:
                 raise ValueError(f"virtual meter {meter!r} mixes units: {', '.join(sorted(units))}")
+            declared = self._virtual[meter].unit
+            if declared and units and declared not in units:
+                raise ValueError(
+                    f"virtual meter {meter!r} is declared in {declared} but is made of meters in {units.pop()}"
+                )
             self._flat[meter] = tuple(sorted(parts.items()))
 
 

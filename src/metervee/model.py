@@ -122,8 +122,11 @@ class Meter:
         without it a decrease is reported as ambiguous instead of being guessed.
     multiplier: register units to output units (a transformer ratio, pulses to kWh).
     replaced_at: moments when the device was swapped. Consumption across a swap is unknown.
-    reject_outliers: leave out a reading that contradicts both of its neighbours while they
-        agree with each other. It needs `max_rate` to know what a contradiction is.
+    reject_outliers: leave out readings that the readings around them prove wrong. It needs
+        `max_rate` to know what a contradiction is.
+    resets: whether the device can lose its count and start again from zero, as electronic
+        meters do when they reboot. Set it to False for a mechanical register: a drop is
+        then never read as a possible reset, only as a reading that is wrong.
     """
 
     id: str
@@ -133,6 +136,7 @@ class Meter:
     multiplier: Decimal = Decimal(1)
     replaced_at: tuple[datetime, ...] = ()
     reject_outliers: bool = True
+    resets: bool = True
     kind: Literal["cumulative", "interval"] = "cumulative"
     period: timedelta | None = None
     tolerance: timedelta = timedelta(0)
@@ -182,7 +186,8 @@ class Step:
     `upper` always hold: the true consumption lies between them (`upper=None` means no
     upper limit is known).
 
-    `rejected` lists the readings between `start` and `end` that were left out as outliers.
+    `rejected` lists the readings left out between `start` and `end` (and, on the first and
+    last step, any left out before the first or after the last reading that was kept).
     The step's total does not depend on them: it comes from the two readings that were kept.
     """
 

@@ -85,6 +85,7 @@ def _inputs(meter: Meter, readings: Sequence[Reading]) -> tuple[list[int], list[
         "multiplier": _pair(meter.multiplier),
         "replaced_at": [_micros(moment) for moment in meter.replaced_at],
         "reject_outliers": meter.reject_outliers,
+        "resets": meter.resets,
         "period": None if meter.period is None else meter.period // _MICROSECOND,
         "tolerance": meter.tolerance // _MICROSECOND,
     }

@@ -61,6 +61,7 @@ struct Settings {
     multiplier: Pair,
     replaced_at: Vec<Micros>,
     reject_outliers: bool,
+    resets: bool,
     period: Option<Micros>,
     tolerance: Micros,
 }
@@ -73,6 +74,7 @@ impl From<Settings> for Meter {
             multiplier: number(settings.multiplier),
             replaced_at: settings.replaced_at,
             reject_outliers: settings.reject_outliers,
+            resets: settings.resets,
             period: settings.period,
             tolerance: settings.tolerance,
         }

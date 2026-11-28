@@ -67,82 +67,100 @@ def split_outliers(
     Returns the readings that are kept, the ones that are rejected, and the moments of kept
     readings that are in doubt.
 
-    First, a value the register cannot show (at or above its rollover point) is rejected.
+    A value the register cannot show (at or above its rollover point) is rejected. The rest
+    is decided by the steps that have no explanation (a spike or a reset): each of them
+    says that one of its two readings is wrong, or that the register really broke there.
 
-    Then, a reading is a candidate when the step into it or out of it has no explanation (a
-    spike or a reset), yet its two neighbours fit together once it is ignored. One bad
-    value, a transmission error or a mistyped digit, looks exactly like that.
+    * **A reading contradicted on both sides**, whose neighbours fit together without it, is
+      an outlier: one wild value looks exactly like that. It is rejected. Several of them
+      in a row could each be the wrong ones, so they stay in, in doubt.
+    * **One contradiction on its own** is looked at from both sides: does the rest fit when
+      the left reading is left out, and when the right one is?
+        * Neither: nothing fits across. The register broke there (a reset). Nothing is touched.
+        * Only one of them: that reading is the odd one out, and is rejected.
+        * Both, or one side is the edge of the data and cannot be checked: nothing says
+          which reading is wrong. Both are rejected if the readings around the pair fit
+          together, which keeps the total and loses only its timing. Otherwise both stay
+          in, in doubt.
+    * A drop to a count low enough for the device to have reset and counted up to it is
+      never rejected on that evidence: the readings in question stay in, in doubt.
 
-    * A candidate on its own is rejected.
-    * Two candidates side by side mean that one of the two is wrong, with nothing to say
-      which. Both are rejected if the readings around the pair fit together, which loses
-      the timing between them but not the total.
-    * Anything else (three or more in a row, or a pair that cannot be bridged) is left in
-      and marked as in doubt, and the steps touching those readings are not vouched for.
-
-    A real reset is not touched: the readings around it do not fit together. One case
-    looks like both: a register that drops and has climbed back above its old value two
-    readings later. That fits a bad reading, and it fits a device that reset when it had
-    counted very little. It is then treated as a reset, the cautious reading of the two.
-
+    The steps that rest on a reading in doubt are not vouched for (see `reconstruct`).
     Leaving a reading out never changes a total, since the register value after it still
     counts everything that was used. A wrong value that lies between its neighbours
     cannot be caught. Nothing can catch it.
     """
-    impossible = [reading for reading in readings if _cannot_be_shown(meter, reading)]
-    possible = [reading for reading in readings if not _cannot_be_shown(meter, reading)] if impossible else readings
+    impossible = [reading for reading in readings if cannot_be_shown(meter, reading)]
+    possible = [reading for reading in readings if not cannot_be_shown(meter, reading)] if impossible else readings
     count = len(possible)
     if not meter.reject_outliers or meter.max_rate is None or count < 3:
         return possible, tuple(impossible), ()
 
     causes = [_step(meter, before, after).cause for before, after in itertools.pairwise(possible)]
+    odd = [cause in _UNEXPLAINED for cause in causes]  # odd[k]: the step from reading k to k + 1 has no explanation
 
-    def fit_together(first: int, second: int) -> bool:
+    def fit(first: int, second: int) -> bool:
         return _step(meter, possible[first], possible[second]).cause in _CONSISTENT
 
-    candidate = [False] * count
-    for index in range(1, count - 1):
-        candidate[index] = (
-            (causes[index - 1] in _UNEXPLAINED or causes[index] in _UNEXPLAINED)
-            and fit_together(index - 1, index + 1)
-            and not _could_be_a_reset(meter, possible[index - 1], possible[index], causes[index - 1], causes[index])
-        )
-
     outliers: set[int] = set()
-    doubted: set[datetime] = set()
+    doubted: set[int] = set()
+
+    # Readings contradicted on both sides.
+    both_sides = [
+        0 < index < count - 1 and odd[index - 1] and odd[index] and fit(index - 1, index + 1) for index in range(count)
+    ]
     index = 1
     while index < count - 1:
-        if not candidate[index]:
+        if not both_sides[index]:
             index += 1
             continue
         last = index
-        while candidate[last + 1]:  # the final reading is never a candidate, so this stops
+        while both_sides[last + 1]:  # the final reading never qualifies, so this stops
             last += 1
-        length = last - index + 1
-        if length == 1 or (length == 2 and fit_together(index - 1, last + 1)):
-            outliers.update(range(index, last + 1))
-        else:
-            doubted.update(possible[position].measured_at for position in range(index, last + 1))
+        (outliers if last == index else doubted).update(range(index, last + 1))
         index = last + 1
+
+    # Contradictions that stand on their own.
+    for left in range(count - 1):
+        right = left + 1
+        if not odd[left] or (left > 0 and odd[left - 1]) or (right < count - 1 and odd[right]):
+            continue
+        # True: the rest fits when the reading is left out.
+        # None: it sits at the edge of the data, and there is nothing to check against.
+        without_left = fit(left - 1, right) if left > 0 else None
+        without_right = fit(left, right + 1) if right < count - 1 else None
+        if without_left is False and without_right is False:
+            continue
+        reset_fits = _reset_fits(meter, possible[left], possible[right], causes[left])
+        if without_right is False:
+            if without_left:
+                (doubted if reset_fits else outliers).add(left)
+        elif without_left is False:
+            if without_right:
+                (doubted if reset_fits else outliers).add(right)
+        elif without_left and without_right and not reset_fits and fit(left - 1, right + 1):
+            outliers.update((left, right))
+        else:
+            doubted.update((left, right))
 
     kept = [reading for position, reading in enumerate(possible) if position not in outliers]
     rejected = [*impossible, *(possible[position] for position in outliers)]
     rejected.sort(key=lambda reading: reading.measured_at)
-    return kept, tuple(rejected), doubted
+    return kept, tuple(rejected), {possible[position].measured_at for position in doubted - outliers}
 
 
-def _cannot_be_shown(meter: Meter, reading: Reading) -> bool:
+def cannot_be_shown(meter: Meter, reading: Reading) -> bool:
     assert reading.value is not None
     return meter.rollover_at is not None and reading.value >= meter.rollover_at
 
 
-def _could_be_a_reset(meter: Meter, before: Reading, reading: Reading, cause_in: Cause, cause_out: Cause) -> bool:
-    """Whether a drop to `reading` fits a device that reset to zero and has counted up to it since."""
-    assert reading.value is not None and meter.max_rate is not None
-    if cause_in is not Cause.RESET or cause_out not in _CONSISTENT:
+def _reset_fits(meter: Meter, before: Reading, after: Reading, cause: Cause) -> bool:
+    """Whether the drop from `before` to `after` fits a device that reset to zero and counted up to `after`."""
+    assert after.value is not None and meter.max_rate is not None
+    if not meter.resets or cause is not Cause.RESET:
         return False
-    counted_since = Fraction(reading.value) * Fraction(meter.multiplier)
-    return counted_since <= Fraction(meter.max_rate) * _hours(before.measured_at, reading.measured_at)
+    counted_since = Fraction(after.value) * Fraction(meter.multiplier)
+    return counted_since <= Fraction(meter.max_rate) * _hours(before.measured_at, after.measured_at)
 
 
 def _doubt_rollovers_across_outages(meter: Meter, kept: Sequence[Reading], steps: list[Step]) -> None:
@@ -264,7 +282,7 @@ def _interval_steps(meter: Meter, readings: Sequence[Reading]) -> tuple[Step, ..
     previous: datetime | None = None
     for reading in readings:
         assert reading.value is not None
-        end = _snap(reading.measured_at, meter.period, meter.tolerance)
+        end = snap(reading.measured_at, meter.period, meter.tolerance)
         amount = Fraction(reading.value) * scale
         if previous is not None and end <= previous:
             first = steps[-1]
@@ -295,7 +313,7 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECOND = timedelta(microseconds=1)
 
 
-def _snap(moment: datetime, period: timedelta, tolerance: timedelta) -> datetime:
+def snap(moment: datetime, period: timedelta, tolerance: timedelta) -> datetime:
     """Move `moment` onto the nearest whole multiple of `period` since the epoch, if it is within `tolerance`."""
     if not tolerance:
         return moment

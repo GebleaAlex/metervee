@@ -64,6 +64,8 @@ pub struct Meter {
     pub multiplier: Num,
     pub replaced_at: Vec<Micros>,
     pub reject_outliers: bool,
+    /// Whether the device can lose its count and start again from zero.
+    pub resets: bool,
     pub period: Option<Micros>,
     /// Interval meters: how far a reading may be from the end of its period and still be moved onto it.
     pub tolerance: Micros,
@@ -292,29 +294,26 @@ fn cannot_be_shown(meter: &Meter, reading: &Reading) -> bool {
         .is_some_and(|rollover| reading.value >= *rollover)
 }
 
-/// Whether a drop to `reading` fits a device that reset to zero and has counted up to it since.
-fn could_be_a_reset(
-    meter: &Meter,
-    before: &Reading,
-    reading: &Reading,
-    cause_in: Cause,
-    cause_out: Cause,
-) -> bool {
-    if cause_in != Cause::Reset || !consistent(cause_out) {
+/// Whether the drop from `before` to `after` fits a device that reset to zero and has counted up to `after` since.
+fn reset_fits(meter: &Meter, before: &Reading, after: &Reading, cause: Cause) -> bool {
+    if !meter.resets || cause != Cause::Reset {
         return false;
     }
     let max_rate = meter
         .max_rate
         .as_ref()
         .expect("only called with a max_rate");
-    &reading.value * &meter.multiplier <= max_rate * hours(before.measured_at, reading.measured_at)
+    &after.value * &meter.multiplier <= max_rate * hours(before.measured_at, after.measured_at)
 }
 
 /// Separate the readings to build on from the ones that cannot be right.
 ///
-/// A reading is a candidate when a step next to it has no explanation and its neighbours fit
-/// together without it. One candidate on its own is rejected. Two side by side are both
-/// rejected if the readings around the pair fit together. Anything else stays in, in doubt.
+/// A reading contradicted on both sides, whose neighbours fit together without it, is rejected
+/// (several in a row stay in, in doubt). A contradiction on its own is looked at from both
+/// sides: if the rest fits without exactly one of its two readings, that one is rejected; if
+/// it fits without either, both are rejected when the readings around the pair fit together;
+/// if it fits without neither, the register broke there and nothing is touched. Whatever is
+/// left unclear stays in, in doubt, and so does anything a low-count reset would explain.
 fn split_outliers(meter: &Meter, readings: &[Reading]) -> Split {
     let possible: Vec<usize> = (0..readings.len())
         .filter(|&index| !cannot_be_shown(meter, &readings[index]))
@@ -336,45 +335,89 @@ fn split_outliers(meter: &Meter, readings: &[Reading]) -> Split {
     let causes: Vec<Cause> = (0..count - 1)
         .map(|position| step(meter, at(position), at(position + 1)).cause)
         .collect();
-    let fit_together =
-        |first: usize, second: usize| consistent(step(meter, at(first), at(second)).cause);
-
-    let mut candidate = vec![false; count];
-    for index in 1..count - 1 {
-        candidate[index] = (unexplained(causes[index - 1]) || unexplained(causes[index]))
-            && fit_together(index - 1, index + 1)
-            && !could_be_a_reset(
-                meter,
-                at(index - 1),
-                at(index),
-                causes[index - 1],
-                causes[index],
-            );
-    }
+    // odd[k]: the step from reading k to k + 1 has no explanation
+    let odd: Vec<bool> = causes.iter().map(|&cause| unexplained(cause)).collect();
+    let fit = |first: usize, second: usize| consistent(step(meter, at(first), at(second)).cause);
 
     let mut outlier = vec![false; count];
+    let mut in_doubt = vec![false; count];
+
+    // Readings contradicted on both sides.
+    let both_sides: Vec<bool> = (0..count)
+        .map(|index| {
+            index > 0
+                && index < count - 1
+                && odd[index - 1]
+                && odd[index]
+                && fit(index - 1, index + 1)
+        })
+        .collect();
     let mut index = 1;
     while index < count - 1 {
-        if !candidate[index] {
+        if !both_sides[index] {
             index += 1;
             continue;
         }
         let mut last = index;
-        // The final reading is never a candidate, so this stops.
-        while candidate[last + 1] {
+        // The final reading never qualifies, so this stops.
+        while both_sides[last + 1] {
             last += 1;
         }
-        let length = last - index + 1;
-        if length == 1 || (length == 2 && fit_together(index - 1, last + 1)) {
-            outlier[index..=last].fill(true);
+        if last == index {
+            outlier[index] = true;
         } else {
-            for position in index..=last {
-                doubted[possible[position]] = true;
-            }
+            in_doubt[index..=last].fill(true);
         }
         index = last + 1;
     }
 
+    // Contradictions that stand on their own.
+    for left in 0..count - 1 {
+        let right = left + 1;
+        if !odd[left] || (left > 0 && odd[left - 1]) || (right < count - 1 && odd[right]) {
+            continue;
+        }
+        // Some(true): the rest fits when the reading is left out. None: it sits at the edge.
+        let without_left = (left > 0).then(|| fit(left - 1, right));
+        let without_right = (right < count - 1).then(|| fit(left, right + 1));
+        if without_left == Some(false) && without_right == Some(false) {
+            continue;
+        }
+        let reset_fits = reset_fits(meter, at(left), at(right), causes[left]);
+        if without_right == Some(false) {
+            if without_left == Some(true) {
+                if reset_fits {
+                    in_doubt[left] = true
+                } else {
+                    outlier[left] = true
+                }
+            }
+        } else if without_left == Some(false) {
+            if without_right == Some(true) {
+                if reset_fits {
+                    in_doubt[right] = true
+                } else {
+                    outlier[right] = true
+                }
+            }
+        } else if without_left == Some(true)
+            && without_right == Some(true)
+            && !reset_fits
+            && fit(left - 1, right + 1)
+        {
+            outlier[left] = true;
+            outlier[right] = true;
+        } else {
+            in_doubt[left] = true;
+            in_doubt[right] = true;
+        }
+    }
+
+    for position in 0..count {
+        if in_doubt[position] && !outlier[position] {
+            doubted[possible[position]] = true;
+        }
+    }
     rejected.extend(
         (0..count)
             .filter(|&position| outlier[position])
@@ -711,6 +754,7 @@ mod tests {
             multiplier: Num::whole(1),
             replaced_at: Vec::new(),
             reject_outliers: true,
+            resets: true,
             period: None,
             tolerance: 0,
         }

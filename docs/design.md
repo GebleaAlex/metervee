@@ -56,33 +56,38 @@ really be 1050, so it is reported as ambiguous too. And on a register that wraps
 A value at or above the register's rollover point cannot have been shown by it, and is
 rejected outright.
 
-One wild value (a transmission error, a mistyped digit) would otherwise cost two steps: a
-spike into it and a reset out of it. A reading is a *candidate* when a step next to it has
-no explanation and its two neighbours fit together without it.
+Everything else is decided by the steps that have no explanation, a spike or a reset. Each
+one says that one of its two readings is wrong, or that the register really broke there.
 
-* A candidate on its own is rejected.
-* Two candidates side by side mean one of the two is wrong and nothing says which. Both
-  are rejected if the readings around the pair fit together.
-* Anything else (three or more in a row, a pair that cannot be bridged) stays in, and the
-  steps resting on those readings keep their value but are marked `suspect`, with bounds
-  from nothing to what `max_rate` allows.
+* **A reading contradicted on both sides**, whose neighbours fit together without it, is
+  rejected. One wild value looks exactly like that. Several in a row stay in, in doubt.
+* **One contradiction on its own** is looked at from both sides: does the rest fit when
+  the left reading is left out, and when the right one is?
+    * Neither: nothing fits across. The register broke there (a reset). Nothing is touched.
+    * Only one: that reading is the odd one out, and is rejected.
+    * Both, or one side is the edge of the data: nothing says which is wrong. Both are
+      rejected if the readings around the pair fit together, which keeps the total and
+      loses its timing. Otherwise both stay in, in doubt.
+* A drop to a count so low that the device could have reset and counted up to it is never
+  rejected on that evidence. The readings stay in, in doubt. (`resets=False` says the
+  device cannot do that.)
+
+The steps that rest on a reading in doubt keep their value but are marked `suspect`, with
+bounds from nothing to what `max_rate` allows. Steps that already have no value keep
+their own bounds.
 
 Why rejecting is safe: the register after the bad reading still counts everything, so
 leaving a reading out never changes a total, only the timing between its neighbours.
 
-Why the pair rule exists: the first version left both readings of a pair in and flagged
-only the step between them. A review showed the consequence: 1018, 1020, 1026, 1025, 1029
-(the third should be 1024) reported 6 units as `measured` where 4 were used. Knowing that
-one of two readings is wrong and vouching for the steps on either side of them was the
-defect.
-
-Why it stays narrow: a real reset must survive (after it, nothing fits across). One shape
-fits both stories: a register that drops and has climbed back above its old value two
-readings later. That is a bad reading, or a device that reset when it had counted very
-little. It is treated as a reset, the cautious reading of the two, at the cost of losing
-a step when it was only a glitch. A global search for the largest consistent set of
-readings would recover more, at the price of results that are much harder to explain to
-an auditor and that no longer depend only on nearby readings.
+This rule was rewritten twice after reviews found it wrong, and the history is worth
+keeping. The first version left both readings of a contradicting pair in and flagged only
+the step between them, so 1018, 1020, 1026, 1025, 1029 reported 6 as `measured` where 4
+were used. The second version treated a reading as a candidate when just one of its sides
+contradicted, so a single contradiction could condemn a correct reading: 0, 7, 0, 3, 7 (a
+device that counted 7 and restarted) lost its 7 and its reset, and the newest reading of a
+meter could discredit the one before it. The lesson is in the rule above: one
+contradiction names two suspects, and only evidence from the other side of each can tell
+them apart.
 
 What it cannot do: a wrong value that lies between its neighbours looks like a right one.
 
@@ -158,9 +163,12 @@ that touch a window of time can be computed from the readings in it plus a fixed
 around it, and the result is the same as computing the whole history: this is a tested
 property, not an approximation.
 
-The readings a decision depends on reach three places to either side: whether a reading
-is a lone candidate or half of a pair depends on the candidates two places away. The engine
-takes ten. A test with adversarial data (alternating levels, adjacent bad readings) holds
+The readings a decision depends on reach three places to either side. The engine takes
+ten, counted in readings that take part in the decisions: a value the register cannot
+show is thrown out before any of them, and interval readings that land on one period
+count as the one that stands. (A review found windows that differed from the whole
+history when a device sent an error code for hours, because those readings used up the
+context.) A test with adversarial data (alternating levels, adjacent bad readings) holds
 the local and the whole-history answers equal.
 
 It is what makes the engine incremental without a cache to invalidate. Adding a reading
