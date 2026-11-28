@@ -124,7 +124,7 @@ The first run on the full data set showed a net error of +0.82% in the combined 
 that a 55-day run had not. The cause: a device reset hidden inside a multi-day gap, on a
 register close to its end, read back as a rollover of the wrong size. The engine now keeps
 such a value but marks it suspect, with bounds that cover a hidden reset
-([design note 3c](../docs/design.md)). Earlier runs led to outlier rejection and to honest
+([design note 3c](../docs/design.md#3c-a-rollover-across-an-outage-is-not-certain)). Earlier runs led to outlier rejection and to honest
 bounds for suspect jumps. This is what the benchmark is for.
 
 A review of this benchmark then found that the "5% of readings lost" scenario was losing

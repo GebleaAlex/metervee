@@ -68,3 +68,23 @@ class Grid:
 
 def _midnight(day: date, zone: ZoneInfo) -> datetime:
     return datetime(day.year, day.month, day.day, tzinfo=zone).astimezone(UTC)
+
+
+def month_edges(start: datetime, end: datetime, tz: str = "UTC") -> list[datetime]:
+    """The starts of the local calendar months from the one holding `start` to the one after `end`.
+
+    Consecutive edges are the months to pass to `Engine.totals`. Months are not a `Grid`,
+    because they are not equal cells.
+    """
+    if start.tzinfo is None or end.tzinfo is None:
+        raise ValueError("start and end must be timezone-aware")
+    zone = ZoneInfo(tz)
+    local = start.astimezone(zone)
+    year, month = local.year, local.month
+    edges = []
+    while True:
+        edge = _midnight(date(year, month, 1), zone)
+        edges.append(edge)
+        if edge >= end:
+            return edges
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)

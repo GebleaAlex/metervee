@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from bisect import bisect_left, bisect_right, insort
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta
@@ -94,13 +95,15 @@ class Engine:
                 self._meters[meter.id] = meter
         self._check_virtual_meters()
         self._states = {meter_id: _State() for meter_id in self._meters}
+        if isinstance(source_priority, str):
+            raise TypeError("source_priority must be a list of source names, not a single string")
         self._source_priority = tuple(source_priority)
         self._rank = source_ranks(self._source_priority)
         self._profiles: dict[tuple[str, Grid, timedelta, datetime | None], tuple[int, Profile]] = {}
 
-    def add(self, readings: Iterable[Reading]) -> int:
+    def add(self, readings: Iterable[Reading] | Reading) -> int:
         """Add readings and return how many were new. Adding the same reading twice changes nothing."""
-        batch = list(readings)
+        batch = [readings] if isinstance(readings, Reading) else list(readings)
         for reading in batch:
             self._state(reading.meter)  # refuse the whole batch before taking any of it
         added = 0
@@ -129,13 +132,40 @@ class Engine:
             return tuple(state.winners[moment] for moment in state.times)
         return self._resolve(state, _aware("as_of", as_of))
 
-    def steps(self, meter: str, *, as_of: datetime | None = None) -> tuple[Step, ...]:
-        """Consumption between each pair of consecutive readings, over the whole history."""
-        readings = self.readings(meter, as_of=as_of)
-        return self._reconstruct(self._meters[meter], readings)
+    def steps(
+        self,
+        meter: str,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        *,
+        as_of: datetime | None = None,
+    ) -> tuple[Step, ...]:
+        """Consumption between each pair of consecutive readings.
 
-    def rejected(self, meter: str, *, as_of: datetime | None = None) -> tuple[Reading, ...]:
-        """The readings that were left out as outliers."""
+        Over the whole history, or with `start` and `end` only the steps that touch that
+        window, which looks at nothing but the readings around it.
+        """
+        self._state(meter)
+        if as_of is not None:
+            as_of = _aware("as_of", as_of)
+        if start is None or end is None:
+            return self._reconstruct(self._meters[meter], self.readings(meter, as_of=as_of))
+        nearby = self._readings_around(meter, start, end, as_of)
+        steps = self._reconstruct(self._meters[meter], nearby)
+        return tuple(step for step in steps if step.end > start and step.start < end)
+
+    def rejected(
+        self,
+        meter: str,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        *,
+        as_of: datetime | None = None,
+    ) -> tuple[Reading, ...]:
+        """The readings that were left out, over the whole history or measured within [start, end)."""
+        if start is not None and end is not None:
+            found = (reading for step in self.steps(meter, start, end, as_of=as_of) for reading in step.rejected)
+            return tuple(reading for reading in found if start <= reading.measured_at < end)
         steps = self.steps(meter, as_of=as_of)
         if steps or self._meters[meter].kind == "interval":
             return tuple(reading for step in steps for reading in step.rejected)
@@ -147,7 +177,7 @@ class Engine:
         meter: str,
         start: datetime,
         end: datetime,
-        grid: Grid,
+        grid: Grid | str,
         *,
         as_of: datetime | None = None,
         max_interpolation: timedelta | None = None,
@@ -171,17 +201,79 @@ class Engine:
             self._state(meter)
         if as_of is not None:
             as_of = _aware("as_of", as_of)
+        grid = _grid(grid)
         if max_interpolation is None:
             max_interpolation = 2 * grid.step
         cells = tuple(grid.cells(start, end))
         return self._intervals(meter, cells, grid, as_of, max_interpolation, gaps)
+
+    def total(self, meter: str, start: datetime, end: datetime, *, as_of: datetime | None = None) -> Interval:
+        """Consumption between any two moments, as one interval with its own quality and bounds."""
+        return self.totals(meter, [start, end], as_of=as_of)[0]
+
+    def totals(
+        self,
+        meter: str,
+        edges: Sequence[datetime],
+        *,
+        as_of: datetime | None = None,
+        max_interpolation: timedelta | None = None,
+    ) -> tuple[Interval, ...]:
+        """Consumption between each pair of consecutive `edges`: months, billing periods, anything.
+
+            engine.totals("water", month_edges(start, end, "Europe/Bucharest"))
+
+        Each total is computed from the readings, not by adding up smaller cells, so its
+        bounds are as tight as the readings allow: a gap that lies wholly inside a period
+        is known exactly, and only what crosses an edge has to be split. That part is split
+        evenly, and is marked ESTIMATED when the stretch it comes from is longer than
+        `max_interpolation` (twice the shortest period unless given).
+        """
+        edges = [_aware("edges", edge) for edge in edges]
+        if len(edges) < 2 or any(later <= earlier for earlier, later in itertools.pairwise(edges)):
+            raise ValueError("edges must be at least two moments in increasing order")
+        if meter not in self._virtual:
+            self._state(meter)
+        if as_of is not None:
+            as_of = _aware("as_of", as_of)
+        cells = tuple(itertools.pairwise(edges))
+        if max_interpolation is None:
+            max_interpolation = 2 * min(end - start for start, end in cells)
+        return self._intervals(meter, cells, _NO_GRID, as_of, max_interpolation, "even")
+
+    def explain(self, meter: str, start: datetime, end: datetime, *, as_of: datetime | None = None) -> list[str]:
+        """In plain words, what the consumption between `start` and `end` rests on.
+
+        One line for each stretch between two readings that touches the window, and one for
+        each reading that was left out, with the reason.
+        """
+        self._state(meter)  # refuses unknown and virtual meters
+        config = self._meters[meter]
+        lines = []
+        for step in self.steps(meter, start, end, as_of=as_of):
+            length = (step.end - step.start) // timedelta(minutes=1)
+            span = f"{step.start:%Y-%m-%d %H:%M} to {step.end:%Y-%m-%d %H:%M} UTC ({length} min)"
+            amount = "no value" if step.delta is None else f"{float(step.delta):g}"
+            if step.lower != step.delta or step.upper != step.delta:
+                upper = "no upper limit" if step.upper is None else f"{float(step.upper):g}"
+                amount += f", certainly between {float(step.lower):g} and {upper}"
+            lines.append(f"{span}: {amount}; {step.quality}, {_WHY[step.cause]}")
+            for reading in step.rejected:
+                if cannot_be_shown(config, reading):
+                    why = "the register cannot show this value"
+                elif config.kind == "interval":
+                    why = "a second reading for the same period"
+                else:
+                    why = "it contradicts the readings around it"
+                lines.append(f"  left out {reading.value} read at {reading.measured_at:%Y-%m-%d %H:%M} UTC: {why}")
+        return lines
 
     def table(
         self,
         meter: str,
         start: datetime,
         end: datetime,
-        grid: Grid,
+        grid: Grid | str,
         *,
         places: int,
         as_of: datetime | None = None,
@@ -203,6 +295,7 @@ class Engine:
             self._state(meter)
         if as_of is not None:
             as_of = _aware("as_of", as_of)
+        grid = _grid(grid)
         if max_interpolation is None:
             max_interpolation = 2 * grid.step
         cells = tuple(grid.cells(start, end))
@@ -362,6 +455,26 @@ class Engine:
                     f"virtual meter {meter!r} is declared in {declared} but is made of meters in {units.pop()}"
                 )
             self._flat[meter] = tuple(sorted(parts.items()))
+
+
+_NO_GRID = Grid(timedelta(days=1))
+"""Stands in where a grid is expected but the cells are given: totals have no gap profile."""
+
+_WHY = {
+    Cause.NORMAL: "the difference between two readings",
+    Cause.ROLLOVER: "the register wrapped past its last digit",
+    Cause.AMBIGUOUS_ROLLOVER: "the register may have wrapped more than once in this time",
+    Cause.DECREASE: "the register went down and no max_rate says whether it wrapped or was reset",
+    Cause.RESET: "the register went down and nothing fits across it: a reset, or a wrong reading",
+    Cause.REPLACEMENT: "the device was replaced in this time",
+    Cause.SPIKE: "more than max_rate allows",
+    Cause.OVERLAP: "this reading's period overlaps the one before",
+}
+
+
+def _grid(grid: Grid | str) -> Grid:
+    """A grid, or a step such as "15min" for a grid in UTC."""
+    return Grid.parse(grid) if isinstance(grid, str) else grid
 
 
 def _aware(name: str, moment: datetime) -> datetime:

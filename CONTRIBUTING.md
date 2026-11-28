@@ -11,6 +11,11 @@ pip install ./rust          # optional: the compiled core, needs a Rust toolchai
 pytest && ruff check . && ruff format --check . && mypy
 ```
 
+CI runs these on Linux and Windows, on Python 3.11 to 3.14, and builds and tests the
+compiled core on both. `python -m benchmarks.run` and `python -m benchmarks.speed` produce
+the numbers quoted in the README; see [benchmarks/README.md](benchmarks/README.md) for the
+run on real data.
+
 A few rules the project is built on. A change that breaks one needs a very good reason:
 
 * **Every answer is a function of the set of readings.** Nothing may depend on the order

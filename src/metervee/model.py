@@ -29,6 +29,9 @@ class Quality(IntEnum):
     MISSING = 5
     """Nothing can be said: no readings, a reset, or a replaced meter."""
 
+    def __str__(self) -> str:
+        return self.name.lower()
+
 
 class Cause(Enum):
     """Why a step between two readings got its value and quality."""
@@ -70,6 +73,8 @@ class Reading:
 
     `measured_at` is when the register showed the value. `recorded_at` is when we learned
     about it. Keeping both is what makes "what did we know on that day" answerable.
+    Leave `recorded_at` out and it is taken to be `measured_at`, which is fine for data that
+    is loaded once and never corrected.
 
     A reading with `value=None` is a void: it withdraws whatever was recorded earlier for
     the same meter and moment. Readings are never changed or deleted, only superseded.
@@ -78,12 +83,13 @@ class Reading:
     meter: str
     measured_at: datetime
     value: Decimal | None
-    recorded_at: datetime
+    recorded_at: datetime = None  # type: ignore[assignment]  # left out: the moment it was measured
     source: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "measured_at", _utc("measured_at", self.measured_at))
-        object.__setattr__(self, "recorded_at", _utc("recorded_at", self.recorded_at))
+        recorded_at = self.measured_at if self.recorded_at is None else _utc("recorded_at", self.recorded_at)
+        object.__setattr__(self, "recorded_at", recorded_at)
         if not isinstance(self.source, str):
             raise TypeError(f"source must be a str, not {type(self.source).__name__}")
         if self.value is not None:
