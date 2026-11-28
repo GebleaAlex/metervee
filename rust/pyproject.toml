@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "metervee-core"
+version = "0.2.0"
+description = "Compiled core of metervee. Optional: metervee uses it when it is installed."
+license = "MIT"
+requires-python = ">=3.11"
+
+[tool.maturin]
+features = ["python"]
+module-name = "metervee_core"

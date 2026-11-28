@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use this software in research, please cite it."
+title: "metervee: consumption you can audit, from meter readings you cannot trust"
+type: software
+authors:
+  - family-names: Geblea
+    given-names: Alex
+version: 0.2.0
+license: MIT
+repository-code: "https://github.com/GebleaAlex/metervee"
+keywords:
+  - meter data
+  - smart meter
+  - validation estimation editing
+  - data quality
+  - time series

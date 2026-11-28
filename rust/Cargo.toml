@@ -1,0 +1,23 @@
+[package]
+name = "metervee_core"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Compiled core of metervee: reconstruction and allocation with exact arithmetic."
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+num-bigint = "0.4"
+num-rational = "0.4"
+num-traits = "0.2"
+pyo3 = { version = "0.30", features = ["extension-module", "num-bigint"], optional = true }
+
+[features]
+python = ["dep:pyo3"]
+
+[profile.release]
+lto = true
+codegen-units = 1

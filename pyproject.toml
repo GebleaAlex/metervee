@@ -1,0 +1,77 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "metervee"
+version = "0.2.0"
+description = "Consumption you can audit, from meter readings you cannot trust."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Alex Geblea" }]
+requires-python = ">=3.11"
+keywords = [
+    "meter data",
+    "smart meter",
+    "metering",
+    "VEE",
+    "validation estimation editing",
+    "interval data",
+    "time series",
+    "data quality",
+    "data cleaning",
+    "energy",
+    "utilities",
+    "IoT",
+    "sub-metering",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Typing :: Typed",
+]
+dependencies = ["tzdata; sys_platform == 'win32'"]
+
+[project.urls]
+Homepage = "https://github.com/GebleaAlex/metervee"
+Documentation = "https://github.com/GebleaAlex/metervee#readme"
+Issues = "https://github.com/GebleaAlex/metervee/issues"
+Changelog = "https://github.com/GebleaAlex/metervee/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "hypothesis>=6.100", "ruff>=0.6", "mypy>=1.11"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/metervee"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# Long lines of SVG markup and of printed text read better unbroken.
+"docs/*" = ["E501"]
+"examples/*" = ["E501"]
+
+[tool.mypy]
+strict = true
+files = ["src", "benchmarks"]

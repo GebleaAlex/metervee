@@ -1,0 +1,32 @@
+name: A result that looks wrong
+description: Readings for which the value, the bounds, the quality or the rejected readings are not what you expect.
+labels: [bug]
+body:
+  - type: textarea
+    id: readings
+    attributes:
+      label: The meter and the readings
+      description: The smallest set of readings that shows it, as code if you can. Made-up values are fine.
+      render: python
+      placeholder: |
+        meter = Meter.with_digits("m", 4, max_rate=Decimal(15))
+        readings = [...]
+    validations:
+      required: true
+  - type: textarea
+    id: got
+    attributes:
+      label: What metervee returned
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and why
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: metervee version, Python version, and whether the compiled core is installed.
