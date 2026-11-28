@@ -309,6 +309,9 @@ pytest && ruff check . && mypy
 python -m benchmarks.run
 ```
 
+CI runs all of it on Linux and Windows, on Python 3.11 to 3.14, with and without the
+compiled core.
+
 ## What is not there yet
 
 * **Interval periods in local time.** `tolerance` assumes periods end on whole multiples
@@ -322,8 +325,6 @@ python -m benchmarks.run
 * **A wider benchmark.** One household and one kind of load. More meters, other reading
   intervals and real damage (not simulated) are needed before the numbers say much in
   general.
-* **More Python versions.** Everything was run on Python 3.14 on Windows only. The CI
-  workflow covers 3.11 to 3.14 on Linux and Windows but has not run yet.
 
 ## How it compares
 
