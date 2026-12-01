@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "metervee"
-version = "0.2.0"
+version = "0.3.0"
 description = "Consumption you can audit, from meter readings you cannot trust."
 readme = "README.md"
 license = "MIT"

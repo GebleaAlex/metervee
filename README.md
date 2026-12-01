@@ -19,12 +19,12 @@ behind the numbers. Smart meter and sub-metering data, IoT pulse counters, energ
 management and billing, ESG and carbon reporting, research on load data.
 
 It is pure Python (its only dependency is `tzdata`, on Windows), with an optional compiled
-core in Rust. It is early: version 0.2, and the API may still change.
+core in Rust. It is early: version 0.3, and the API may still change.
 
 ## Quick start
 
 ```bash
-pip install git+https://github.com/GebleaAlex/metervee
+pip install metervee
 ```
 
 The picture above, as code ([examples/quickstart.py](examples/quickstart.py)):

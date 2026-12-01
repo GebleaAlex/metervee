@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+First version on PyPI.
 
 * Contradicting readings are decided from both sides: one contradiction no longer condemns
   a correct reading, at a low-count reset or at the edge of the data.
